@@ -33,6 +33,10 @@ env:
   PREPARE_PATH: 'Telegram/build/prepare/prepare.py'
   SKIP_DUMPSYMS: '1'
 
+concurrency:
+  group: build-win64-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   deps-phase-1:
     name: Prepare Dependencies (Phase 1/2)
@@ -62,7 +66,7 @@ jobs:
         id: check-p3
         uses: actions/cache/restore@v6
         with:
-          path: _cache_check
+          path: ${{ github.workspace }}\TBuild\Libraries\win64
           key: custom-win64-libs-p3-${{ env.CACHE_KEY }}
           lookup-only: true
 
@@ -70,7 +74,7 @@ jobs:
         id: check-p1
         uses: actions/cache/restore@v6
         with:
-          path: _cache_check
+          path: ${{ github.workspace }}\TBuild\Libraries\win64
           key: custom-win64-libs-p1-${{ env.CACHE_KEY }}
           lookup-only: true
 
@@ -78,7 +82,7 @@ jobs:
         id: check-tp
         uses: actions/cache/restore@v6
         with:
-          path: _cache_check
+          path: ${{ github.workspace }}\TBuild\ThirdParty
           key: custom-win64-third-party-${{ env.CACHE_KEY }}
           lookup-only: true
 
@@ -225,7 +229,7 @@ jobs:
         id: check-p3
         uses: actions/cache/restore@v6
         with:
-          path: _cache_check
+          path: ${{ github.workspace }}\TBuild\Libraries\win64
           key: custom-win64-libs-p3-${{ env.CACHE_KEY }}
           lookup-only: true
 
@@ -233,7 +237,7 @@ jobs:
         id: check-p2
         uses: actions/cache/restore@v6
         with:
-          path: _cache_check
+          path: ${{ github.workspace }}\TBuild\Libraries\win64
           key: custom-win64-libs-p2-${{ env.CACHE_KEY }}
           lookup-only: true
 
