@@ -109,6 +109,7 @@ public:
 	void setMtpAuthorization(const QByteArray &serialized);
 
 	void suggestMainDcId(MTP::DcId mainDcId);
+	void applyCustomServerEndpoint();
 	void destroyStaleAuthorizationKeys();
 
 	void setHandleLoginCode(Fn<void(QString)> callback);

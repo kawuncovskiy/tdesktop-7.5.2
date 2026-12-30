@@ -688,6 +688,9 @@ protected:
 
 private:
 	void setupContent();
+	void setupCustomServerSection(not_null<Ui::VerticalLayout*> inner);
+	void updateCustomServerLayout();
+	bool applyCustomServer(bool showToast, bool showErrors);
 	void setupTopButton();
 	void createNoRowsLabel();
 	void addNewProxy();
@@ -712,6 +715,14 @@ private:
 
 	not_null<ProxiesBoxController*> _controller;
 	Core::SettingsProxy &_settings;
+	std::shared_ptr<Ui::RadiobuttonGroup> _customServerMode;
+	QPointer<Ui::FixedHeightWidget> _customServerRow;
+	QPointer<Ui::LabelSimple> _customServerPrefix;
+	QPointer<Ui::NumberInput> _customServerOctet;
+	QPointer<Ui::LabelSimple> _customServerColon;
+	QPointer<Ui::NumberInput> _customServerPort;
+	QPointer<Ui::FlatLabel> _customServerStatus;
+	QPointer<Ui::RoundButton> _customServerApply;
 	QPointer<Ui::Checkbox> _tryIPv6;
 	std::shared_ptr<Ui::RadioenumGroup<ProxyData::Settings>> _proxySettings;
 	QPointer<Ui::SlideWrap<Ui::Checkbox>> _proxyRotation;
@@ -1361,6 +1372,8 @@ void ProxiesBox::setupContent() {
 		}
 	}, inner->lifetime());
 
+	setupCustomServerSection(inner);
+
 	_tryIPv6 = inner->add(
 		object_ptr<Ui::Checkbox>(
 			inner,
@@ -1515,6 +1528,182 @@ void ProxiesBox::setupContent() {
 	) | rpl::on_next([=](int height) {
 		setDimensions(st::boxWideWidth, height);
 	}, inner->lifetime());
+}
+
+void ProxiesBox::setupCustomServerSection(
+		not_null<Ui::VerticalLayout*> inner) {
+	Ui::AddSubsectionTitle(inner, rpl::single(u"Сервер подключения"_q));
+
+	_customServerMode = std::make_shared<Ui::RadiobuttonGroup>(
+		_settings.customServerLan() ? 1 : 0);
+	inner->add(
+		object_ptr<Ui::Radiobutton>(
+			inner,
+			_customServerMode,
+			0,
+			u"127.0.0.1 (локальный)"_q),
+		st::proxyUsePadding);
+	inner->add(
+		object_ptr<Ui::Radiobutton>(
+			inner,
+			_customServerMode,
+			1,
+			u"192.168.100.X (локальная сеть)"_q),
+		st::proxyUsePadding);
+
+	_customServerRow = inner->add(
+		object_ptr<Ui::FixedHeightWidget>(
+			inner,
+			st::connectionPortInputField.heightMin),
+		st::proxyEditInputPadding);
+	_customServerPrefix = Ui::CreateChild<Ui::LabelSimple>(
+		_customServerRow.data(),
+		st::defaultLabelSimple,
+		QString());
+	_customServerOctet = Ui::CreateChild<Ui::NumberInput>(
+		_customServerRow.data(),
+		st::connectionPortInputField,
+		rpl::single(u"X"_q),
+		QString::number(_settings.customServerLanOctet()),
+		254);
+	_customServerOctet->resize(60, _customServerOctet->height());
+	_customServerColon = Ui::CreateChild<Ui::LabelSimple>(
+		_customServerRow.data(),
+		st::defaultLabelSimple,
+		u":"_q);
+	_customServerPort = Ui::CreateChild<Ui::NumberInput>(
+		_customServerRow.data(),
+		st::connectionPortInputField,
+		rpl::single(u"Порт"_q),
+		QString::number(_settings.customServerPort()),
+		65535);
+	_customServerPort->resize(76, _customServerPort->height());
+
+	const auto footer = inner->add(
+		object_ptr<Ui::FixedHeightWidget>(
+			inner,
+			st::defaultActiveButton.height),
+		style::margins(
+			st::proxyEditInputPadding.left(),
+			st::proxyUsePadding.top() * 2,
+			st::proxyEditInputPadding.right(),
+			st::proxyUsePadding.bottom() * 2));
+	_customServerStatus = Ui::CreateChild<Ui::FlatLabel>(
+		footer,
+		u"Активен: "_q + _settings.customServerAddress(),
+		st::boxDividerLabel);
+	_customServerApply = Ui::CreateChild<Ui::RoundButton>(
+		footer,
+		rpl::single(u"Применить"_q),
+		st::defaultActiveButton);
+	_customServerApply->setTextTransform(
+		Ui::RoundButtonTextTransform::NoTransform);
+
+	footer->widthValue(
+	) | rpl::on_next([=](int width) {
+		_customServerApply->moveToRight(0, 0, width);
+		const auto available = std::max(
+			width - _customServerApply->width() - st::proxyEditSkip,
+			0);
+		_customServerStatus->resizeToWidth(available);
+		_customServerStatus->moveToLeft(
+			0,
+			(footer->height() - _customServerStatus->height()) / 2,
+			width);
+	}, footer->lifetime());
+
+	_customServerRow->widthValue(
+	) | rpl::on_next([=](int) {
+		updateCustomServerLayout();
+	}, _customServerRow->lifetime());
+
+	_customServerMode->setChangedCallback([=](int) {
+		updateCustomServerLayout();
+		applyCustomServer(true, false);
+	});
+
+	const auto submit = [=] {
+		applyCustomServer(true, true);
+	};
+	connect(_customServerOctet.data(), &Ui::MaskedInputField::submitted, submit);
+	connect(_customServerPort.data(), &Ui::MaskedInputField::submitted, submit);
+	_customServerApply->setClickedCallback(submit);
+
+	boxClosing(
+	) | rpl::on_next([=] {
+		applyCustomServer(false, false);
+	}, inner->lifetime());
+
+	updateCustomServerLayout();
+
+	Ui::AddDivider(inner);
+}
+
+void ProxiesBox::updateCustomServerLayout() {
+	if (!_customServerRow) {
+		return;
+	}
+	const auto lan = (_customServerMode->current() == 1);
+	const auto rowWidth = _customServerRow->width();
+	const auto textTop = st::connectionPortInputField.textMargins.top()
+		+ (st::connectionPortInputField.style.font->height
+			- st::defaultLabelSimple.font->height) / 2;
+	const auto gap = 6;
+
+	_customServerPrefix->setText(lan ? u"192.168.100."_q : u"127.0.0.1:"_q);
+	_customServerOctet->setVisible(lan);
+	_customServerColon->setVisible(lan);
+
+	auto left = 0;
+	_customServerPrefix->moveToLeft(left, textTop, rowWidth);
+	left += _customServerPrefix->width() + gap;
+	if (lan) {
+		_customServerOctet->moveToLeft(left, 0, rowWidth);
+		left += _customServerOctet->width() + gap;
+		_customServerColon->moveToLeft(left, textTop, rowWidth);
+		left += _customServerColon->width() + gap;
+	}
+	_customServerPort->moveToLeft(left, 0, rowWidth);
+}
+
+bool ProxiesBox::applyCustomServer(bool showToast, bool showErrors) {
+	if (!_customServerMode || !_customServerOctet || !_customServerPort) {
+		return false;
+	}
+	const auto lan = (_customServerMode->current() == 1);
+	const auto octetText = _customServerOctet->getLastText().trimmed();
+	const auto portText = _customServerPort->getLastText().trimmed();
+	const auto octet = octetText.toInt();
+	const auto port = portText.toInt();
+
+	if (lan && (octet < 1 || octet > 254)) {
+		if (showErrors) {
+			_customServerOctet->showError();
+		}
+		return false;
+	}
+	if (port < 1 || port > 65535) {
+		if (showErrors) {
+			_customServerPort->showError();
+		}
+		return false;
+	}
+	const auto effectiveOctet = (octet >= 1 && octet <= 254)
+		? octet
+		: _settings.customServerLanOctet();
+	const auto changed = (_settings.customServerLan() != lan)
+		|| (lan && _settings.customServerLanOctet() != effectiveOctet)
+		|| (_settings.customServerPort() != port);
+	_controller->setCustomServerEndpoint(lan, effectiveOctet, port);
+	if (_customServerStatus) {
+		_customServerStatus->setText(
+			u"Активен: "_q + _settings.customServerAddress());
+	}
+	if (showToast && (changed || showErrors)) {
+		uiShow()->showToast(
+			u"Сервер: "_q + _settings.customServerAddress());
+	}
+	return true;
 }
 
 void ProxiesBox::refreshProxyRotation() {
@@ -2917,6 +3106,14 @@ void ProxiesBoxController::setTryIPv6(bool enabled) {
 	_account->mtp().restart();
 	_settings.connectionTypeChangesNotify();
 	saveDelayed();
+}
+
+void ProxiesBoxController::setCustomServerEndpoint(
+		bool lan,
+		int lanOctet,
+		int port) {
+	Core::App().setCustomServerEndpoint(lan, lanOctet, port);
+	Local::writeSettings();
 }
 
 void ProxiesBoxController::saveDelayed() {

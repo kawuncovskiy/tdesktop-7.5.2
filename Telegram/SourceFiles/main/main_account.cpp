@@ -608,6 +608,17 @@ void Account::suggestMainDcId(MTP::DcId mainDcId) {
 	}
 }
 
+void Account::applyCustomServerEndpoint() {
+	if (_mtp) {
+		_mtp->dcOptions().applyCustomServerEndpoint();
+		_mtp->restart();
+	}
+	if (_mtpForKeysDestroy) {
+		_mtpForKeysDestroy->dcOptions().applyCustomServerEndpoint();
+		_mtpForKeysDestroy->restart();
+	}
+}
+
 void Account::destroyStaleAuthorizationKeys() {
 	Expects(_mtp != nullptr);
 

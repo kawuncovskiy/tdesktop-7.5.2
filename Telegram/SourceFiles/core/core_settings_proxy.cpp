@@ -128,7 +128,7 @@ QByteArray SettingsProxy::serialize() const {
 			0,
 			ranges::plus(),
 			&Serialize::bytearraySize)
-		+ (4 + int(_proxyRotationPreferredIndices.size())) * sizeof(qint32);
+		+ (4 + int(_proxyRotationPreferredIndices.size()) + 3) * sizeof(qint32);
 	auto stream = Serialize::ByteArrayWriter(size);
 	stream
 		<< qint32(_tryIPv6 ? 1 : 0)
@@ -147,6 +147,10 @@ QByteArray SettingsProxy::serialize() const {
 	for (const auto index : _proxyRotationPreferredIndices) {
 		stream << qint32(index);
 	}
+	stream
+		<< qint32(_customServerLan ? 1 : 0)
+		<< qint32(_customServerLanOctet)
+		<< qint32(_customServerPort);
 	return std::move(stream).result();
 }
 
@@ -219,6 +223,19 @@ bool SettingsProxy::setFromSerialized(const QByteArray &serialized) {
 		}
 	}
 
+	auto customServerLan = qint32(kDefaultCustomServerLan ? 1 : 0);
+	if (!stream.atEnd()) {
+		stream >> customServerLan;
+	}
+	auto customServerLanOctet = qint32(kDefaultCustomServerLanOctet);
+	if (!stream.atEnd()) {
+		stream >> customServerLanOctet;
+	}
+	auto customServerPort = qint32(kDefaultCustomServerPort);
+	if (!stream.atEnd()) {
+		stream >> customServerPort;
+	}
+
 	if (!stream.ok()) {
 		LOG(("App Error: "
 			"Bad data for Core::SettingsProxy::setFromSerialized()"));
@@ -228,6 +245,9 @@ bool SettingsProxy::setFromSerialized(const QByteArray &serialized) {
 	_tryIPv6 = (tryIPv6 == 1);
 	_useProxyForCalls = (useProxyForCalls == 1);
 	_checkIpWarningShown = (checkIpWarningShown == 1);
+	_customServerLan = (customServerLan == 1);
+	setCustomServerLanOctet(customServerLanOctet);
+	setCustomServerPort(customServerPort);
 	_proxyRotationEnabled = (proxyRotationEnabled == 1);
 	setProxyRotationTimeout(proxyRotationTimeout);
 	_settings = IntToProxySettings(settings);
@@ -270,6 +290,44 @@ bool SettingsProxy::checkIpWarningShown() const {
 
 void SettingsProxy::setCheckIpWarningShown(bool value) {
 	_checkIpWarningShown = value;
+}
+
+bool SettingsProxy::customServerLan() const {
+	return _customServerLan;
+}
+
+void SettingsProxy::setCustomServerLan(bool value) {
+	_customServerLan = value;
+}
+
+int SettingsProxy::customServerLanOctet() const {
+	return _customServerLanOctet;
+}
+
+void SettingsProxy::setCustomServerLanOctet(int value) {
+	_customServerLanOctet = (value >= 1 && value <= 254)
+		? value
+		: kDefaultCustomServerLanOctet;
+}
+
+int SettingsProxy::customServerPort() const {
+	return _customServerPort;
+}
+
+void SettingsProxy::setCustomServerPort(int value) {
+	_customServerPort = (value >= 1 && value <= 65535)
+		? value
+		: kDefaultCustomServerPort;
+}
+
+QString SettingsProxy::customServerHost() const {
+	return _customServerLan
+		? (u"192.168.100."_q + QString::number(_customServerLanOctet))
+		: u"127.0.0.1"_q;
+}
+
+QString SettingsProxy::customServerAddress() const {
+	return customServerHost() + ':' + QString::number(_customServerPort);
 }
 
 const std::vector<int> &SettingsProxy::proxyRotationPreferredIndices() const {

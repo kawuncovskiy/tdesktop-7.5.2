@@ -1,0 +1,498 @@
+name: Build Telegram Desktop 7.5.2 (Windows x64)
+
+on:
+  push:
+    branches:
+      - custom-7.5.2
+      - main
+      - master
+    paths-ignore:
+      - 'docs/**'
+      - '**.md'
+      - '!docs/building-win.md'
+  workflow_dispatch:
+    inputs:
+      api_id:
+        description: 'TDESKTOP_API_ID'
+        required: false
+        default: '611335'
+      api_hash:
+        description: 'TDESKTOP_API_HASH'
+        required: false
+        default: 'd524b414d21f4d37f08684c1df41ac9c'
+      build_config:
+        description: 'Build configuration'
+        required: false
+        type: choice
+        options:
+          - Release
+          - Debug
+        default: 'Release'
+
+env:
+  PREPARE_PATH: 'Telegram/build/prepare/prepare.py'
+
+jobs:
+  deps-phase-1:
+    name: Prepare Dependencies (Phase 1/2)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: cmd
+
+    steps:
+      - name: Checkout metadata
+        uses: actions/checkout@v7
+        with:
+          path: _meta
+
+      - name: Compute SDK and cache key
+        shell: bash
+        run: |
+          DOCPATH="_meta/docs/building-win.md"
+          SDK="$(grep "SDK version" "$DOCPATH" | sed -r 's/.*\*\*(.*)\*\* SDK version.*/\1/')"
+          echo "SDK=$SDK" >> "$GITHUB_ENV"
+          echo "$(sha256sum "_meta/$PREPARE_PATH" | awk '{ print $1 }')" > CACHE_KEY.txt
+          echo "$SDK" >> CACHE_KEY.txt
+          echo "CACHE_KEY=$(sha256sum CACHE_KEY.txt | awk '{ print $1 }')" >> "$GITHUB_ENV"
+          echo "REPO_NAME=${GITHUB_REPOSITORY##*/}" >> "$GITHUB_ENV"
+
+      - name: Check final libraries cache
+        id: check-p3
+        uses: actions/cache/restore@v6
+        with:
+          path: _cache_check
+          key: custom-win64-libs-p3-${{ env.CACHE_KEY }}
+          lookup-only: true
+
+      - name: Check phase-1 libraries cache
+        id: check-p1
+        uses: actions/cache/restore@v6
+        with:
+          path: _cache_check
+          key: custom-win64-libs-p1-${{ env.CACHE_KEY }}
+          lookup-only: true
+
+      - name: Check ThirdParty cache
+        id: check-tp
+        uses: actions/cache/restore@v6
+        with:
+          path: _cache_check
+          key: custom-win64-third-party-${{ env.CACHE_KEY }}
+          lookup-only: true
+
+      - name: Decide whether Phase 1 is needed
+        id: gate
+        shell: bash
+        run: |
+          if [ "${{ steps.check-p3.outputs.cache-hit }}" = "true" ] && [ "${{ steps.check-tp.outputs.cache-hit }}" = "true" ]; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          elif [ "${{ steps.check-p1.outputs.cache-hit }}" = "true" ] && [ "${{ steps.check-tp.outputs.cache-hit }}" = "true" ]; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Clean up preinstalled software
+        if: steps.gate.outputs.run == 'true'
+        shell: pwsh
+        run: |
+          $before = (Get-PSDrive C).Free / 1GB
+          Get-Service docker -ErrorAction SilentlyContinue | Stop-Service -ErrorAction SilentlyContinue
+          wsl --shutdown 2> $null
+          Remove-Item "C:\Android\android-sdk", "C:\Program Files\dotnet", "C:\Miniconda", "C:\msys64", "$env:USERPROFILE\.cargo", "$env:USERPROFILE\.rustup", "$env:LOCALAPPDATA\Docker", "C:\ProgramData\DockerDesktop", "C:\Program Files\PostgreSQL", "C:\PostgreSQL", "C:\Program Files\MongoDB", "C:\Program Files\MySQL" -Recurse -Force -ErrorAction SilentlyContinue
+          Remove-Item "C:\ghcup", "C:\cabal", "C:\Program Files\LLVM", "C:\vcpkg", "C:\tools\kotlinc", "C:\tools\php", "C:\tools\Apache24", "C:\tools\nginx-*", "C:\selenium", "C:\SeleniumWebDrivers", "C:\Program Files\R", "C:\Program Files (x86)\R", "C:\rtools*", "C:\Program Files\Google\Chrome*", "C:\Program Files (x86)\Google\Chrome*", "C:\Program Files\Mozilla Firefox*", "C:\ProgramData\Package Cache" -Recurse -Force -ErrorAction SilentlyContinue
+          Get-ChildItem "C:\ProgramData\Microsoft\VisualStudio\Packages" -Exclude _Instances -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+          Remove-Item C:\hostedtoolcache\windows\Go*, C:\hostedtoolcache\windows\Ruby*, C:\hostedtoolcache\windows\PyPy*, C:\hostedtoolcache\windows\Java_*, C:\hostedtoolcache\windows\NuGet* -Recurse -Force -ErrorAction SilentlyContinue
+          Write-Host ('{0:N1} GB -> {1:N1} GB free' -f $before, ((Get-PSDrive C).Free / 1GB))
+          exit 0
+
+      - name: Prepare directories
+        if: steps.gate.outputs.run == 'true'
+        run: |
+          mkdir %userprofile%\TBuild\Libraries
+          mklink /d %GITHUB_WORKSPACE%\TBuild %userprofile%\TBuild
+          echo TBUILD=%GITHUB_WORKSPACE%\TBuild>>%GITHUB_ENV%
+          echo LibrariesPath=%GITHUB_WORKSPACE%\TBuild\Libraries\win64>>%GITHUB_ENV%
+
+      - name: Clone repository with submodules
+        if: steps.gate.outputs.run == 'true'
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+          path: ${{ env.TBUILD }}\${{ env.REPO_NAME }}
+
+      - name: Configure git
+        if: steps.gate.outputs.run == 'true'
+        shell: bash
+        run: |
+          git config --global user.email "builder@example.com"
+          git config --global user.name "Builder"
+
+      - name: Native Tools Command Prompt
+        if: steps.gate.outputs.run == 'true'
+        uses: Eden-CI/msvc-dev-cmd@master
+        with:
+          arch: x64
+          sdk: ${{ env.SDK }}
+          toolset: '14.44'
+
+      - name: NuGet sources
+        if: steps.gate.outputs.run == 'true'
+        run: |
+          nuget sources Disable -Name "Microsoft Visual Studio Offline Packages"
+          nuget sources Add -Source https://api.nuget.org/v3/index.json & exit 0
+
+      - name: Restore ThirdParty cache
+        if: steps.gate.outputs.run == 'true'
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.TBUILD }}\ThirdParty
+          key: custom-win64-third-party-${{ env.CACHE_KEY }}
+          restore-keys: custom-win64-third-party-
+
+      - name: Restore Libraries cache
+        if: steps.gate.outputs.run == 'true'
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.LibrariesPath }}
+          key: custom-win64-libs-p1-${{ env.CACHE_KEY }}
+          restore-keys: custom-win64-libs-p1-
+
+      - name: Build dependencies up to tg_angle
+        if: steps.gate.outputs.run == 'true'
+        env:
+          CARGO_INCREMENTAL: '0'
+          TDESKTOP_PREPARE_STOP_AFTER: 'tg_angle'
+        run: |
+          %TBUILD%\%REPO_NAME%\Telegram\build\prepare\win.bat silent
+
+      - name: Prune Phase 1 libraries
+        if: steps.gate.outputs.run == 'true'
+        shell: bash
+        run: |
+          bash "$TBUILD/$REPO_NAME/Telegram/build/prune_libraries.sh" "$LibrariesPath" tdesktop_rust/out -name '*.lib' -o -name '*.a' -o -name '*.exe' -o -name '*.h' -o -name '*.hpp' -o -name '*.inc' -o -name '*.cmake' -o -name '*.pc' -o -path '*/include/*' -o -path '*/objects-*' -o -path '*/cache_keys/*' -o -path '*/patches/*' -o -path '*/qt6_windows7/*' -o -path '*/Qt-6.12.1/*' -o -path '*/nv-codec-headers/*' -o -path '*/src/wallet_engine/*'
+          for key in "$LibrariesPath/cache_keys/"*; do
+            [ -f "$key" ] || continue
+            stage="$(basename "$key")"
+            if [ ! -e "$LibrariesPath/$stage" ]; then
+              mkdir -p "$LibrariesPath/$stage"
+              touch "$LibrariesPath/$stage/.cached"
+            fi
+          done
+
+      - name: Save ThirdParty cache
+        if: steps.gate.outputs.run == 'true' && steps.check-tp.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ env.TBUILD }}\ThirdParty
+          key: custom-win64-third-party-${{ env.CACHE_KEY }}
+
+      - name: Save Phase 1 Libraries cache
+        if: steps.gate.outputs.run == 'true' && steps.check-p1.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ env.LibrariesPath }}
+          key: custom-win64-libs-p1-${{ env.CACHE_KEY }}
+
+  deps-phase-2:
+    name: Prepare Dependencies (Phase 2/2 - Qt)
+    needs: deps-phase-1
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: cmd
+
+    steps:
+      - name: Checkout metadata
+        uses: actions/checkout@v7
+        with:
+          path: _meta
+
+      - name: Compute SDK and cache key
+        shell: bash
+        run: |
+          DOCPATH="_meta/docs/building-win.md"
+          SDK="$(grep "SDK version" "$DOCPATH" | sed -r 's/.*\*\*(.*)\*\* SDK version.*/\1/')"
+          echo "SDK=$SDK" >> "$GITHUB_ENV"
+          echo "$(sha256sum "_meta/$PREPARE_PATH" | awk '{ print $1 }')" > CACHE_KEY.txt
+          echo "$SDK" >> CACHE_KEY.txt
+          echo "CACHE_KEY=$(sha256sum CACHE_KEY.txt | awk '{ print $1 }')" >> "$GITHUB_ENV"
+          echo "REPO_NAME=${GITHUB_REPOSITORY##*/}" >> "$GITHUB_ENV"
+
+      - name: Check final libraries cache
+        id: check-p3
+        uses: actions/cache/restore@v6
+        with:
+          path: _cache_check
+          key: custom-win64-libs-p3-${{ env.CACHE_KEY }}
+          lookup-only: true
+
+      - name: Check phase-2 libraries cache
+        id: check-p2
+        uses: actions/cache/restore@v6
+        with:
+          path: _cache_check
+          key: custom-win64-libs-p2-${{ env.CACHE_KEY }}
+          lookup-only: true
+
+      - name: Decide whether Phase 2 is needed
+        id: gate
+        shell: bash
+        run: |
+          if [ "${{ steps.check-p3.outputs.cache-hit }}" = "true" ] || [ "${{ steps.check-p2.outputs.cache-hit }}" = "true" ]; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Clean up preinstalled software
+        if: steps.gate.outputs.run == 'true'
+        shell: pwsh
+        run: |
+          $before = (Get-PSDrive C).Free / 1GB
+          Get-Service docker -ErrorAction SilentlyContinue | Stop-Service -ErrorAction SilentlyContinue
+          wsl --shutdown 2> $null
+          Remove-Item "C:\Android\android-sdk", "C:\Program Files\dotnet", "C:\Miniconda", "C:\msys64", "$env:USERPROFILE\.cargo", "$env:USERPROFILE\.rustup", "$env:LOCALAPPDATA\Docker", "C:\ProgramData\DockerDesktop", "C:\Program Files\PostgreSQL", "C:\PostgreSQL", "C:\Program Files\MongoDB", "C:\Program Files\MySQL" -Recurse -Force -ErrorAction SilentlyContinue
+          Remove-Item "C:\ghcup", "C:\cabal", "C:\Program Files\LLVM", "C:\vcpkg", "C:\tools\kotlinc", "C:\tools\php", "C:\tools\Apache24", "C:\tools\nginx-*", "C:\selenium", "C:\SeleniumWebDrivers", "C:\Program Files\R", "C:\Program Files (x86)\R", "C:\rtools*", "C:\Program Files\Google\Chrome*", "C:\Program Files (x86)\Google\Chrome*", "C:\Program Files\Mozilla Firefox*", "C:\ProgramData\Package Cache" -Recurse -Force -ErrorAction SilentlyContinue
+          Get-ChildItem "C:\ProgramData\Microsoft\VisualStudio\Packages" -Exclude _Instances -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+          Remove-Item C:\hostedtoolcache\windows\Go*, C:\hostedtoolcache\windows\Ruby*, C:\hostedtoolcache\windows\PyPy*, C:\hostedtoolcache\windows\Java_*, C:\hostedtoolcache\windows\NuGet* -Recurse -Force -ErrorAction SilentlyContinue
+          Write-Host ('{0:N1} GB -> {1:N1} GB free' -f $before, ((Get-PSDrive C).Free / 1GB))
+          exit 0
+
+      - name: Prepare directories
+        if: steps.gate.outputs.run == 'true'
+        run: |
+          mkdir %userprofile%\TBuild\Libraries
+          mklink /d %GITHUB_WORKSPACE%\TBuild %userprofile%\TBuild
+          echo TBUILD=%GITHUB_WORKSPACE%\TBuild>>%GITHUB_ENV%
+          echo LibrariesPath=%GITHUB_WORKSPACE%\TBuild\Libraries\win64>>%GITHUB_ENV%
+
+      - name: Clone repository with submodules
+        if: steps.gate.outputs.run == 'true'
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+          path: ${{ env.TBUILD }}\${{ env.REPO_NAME }}
+
+      - name: Configure git
+        if: steps.gate.outputs.run == 'true'
+        shell: bash
+        run: |
+          git config --global user.email "builder@example.com"
+          git config --global user.name "Builder"
+
+      - name: Native Tools Command Prompt
+        if: steps.gate.outputs.run == 'true'
+        uses: Eden-CI/msvc-dev-cmd@master
+        with:
+          arch: x64
+          sdk: ${{ env.SDK }}
+          toolset: '14.44'
+
+      - name: NuGet sources
+        if: steps.gate.outputs.run == 'true'
+        run: |
+          nuget sources Disable -Name "Microsoft Visual Studio Offline Packages"
+          nuget sources Add -Source https://api.nuget.org/v3/index.json & exit 0
+
+      - name: Restore ThirdParty cache
+        if: steps.gate.outputs.run == 'true'
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.TBUILD }}\ThirdParty
+          key: custom-win64-third-party-${{ env.CACHE_KEY }}
+
+      - name: Restore Phase 1 Libraries cache
+        if: steps.gate.outputs.run == 'true'
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.LibrariesPath }}
+          key: custom-win64-libs-p1-${{ env.CACHE_KEY }}
+
+      - name: Build Qt 6.12.1
+        if: steps.gate.outputs.run == 'true'
+        env:
+          CARGO_INCREMENTAL: '0'
+          TDESKTOP_PREPARE_STOP_AFTER: 'qt_6.12.1'
+        run: |
+          %TBUILD%\%REPO_NAME%\Telegram\build\prepare\win.bat silent
+
+      - name: Prune Qt build tree and libraries
+        if: steps.gate.outputs.run == 'true'
+        shell: bash
+        run: |
+          rm -rf "$LibrariesPath/qt_6.12.1"
+          mkdir -p "$LibrariesPath/qt_6.12.1"
+          touch "$LibrariesPath/qt_6.12.1/.cached"
+          bash "$TBUILD/$REPO_NAME/Telegram/build/prune_libraries.sh" "$LibrariesPath" tdesktop_rust/out -name '*.lib' -o -name '*.a' -o -name '*.exe' -o -name '*.h' -o -name '*.hpp' -o -name '*.inc' -o -name '*.cmake' -o -name '*.pc' -o -path '*/include/*' -o -path '*/objects-*' -o -path '*/cache_keys/*' -o -path '*/patches/*' -o -path '*/qt6_windows7/*' -o -path '*/Qt-6.12.1/*' -o -path '*/nv-codec-headers/*' -o -path '*/src/wallet_engine/*'
+          for key in "$LibrariesPath/cache_keys/"*; do
+            [ -f "$key" ] || continue
+            stage="$(basename "$key")"
+            if [ ! -e "$LibrariesPath/$stage" ]; then
+              mkdir -p "$LibrariesPath/$stage"
+              touch "$LibrariesPath/$stage/.cached"
+            fi
+          done
+
+      - name: Save Phase 2 Libraries cache
+        if: steps.gate.outputs.run == 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ env.LibrariesPath }}
+          key: custom-win64-libs-p2-${{ env.CACHE_KEY }}
+
+  build-telegram:
+    name: Build Telegram Desktop 7.5.2 (x64)
+    needs: deps-phase-2
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: cmd
+
+    steps:
+      - name: Clean up preinstalled software
+        shell: pwsh
+        run: |
+          $before = (Get-PSDrive C).Free / 1GB
+          Get-Service docker -ErrorAction SilentlyContinue | Stop-Service -ErrorAction SilentlyContinue
+          wsl --shutdown 2> $null
+          Remove-Item "C:\Android\android-sdk", "C:\Program Files\dotnet", "C:\Miniconda", "C:\msys64", "$env:USERPROFILE\.cargo", "$env:USERPROFILE\.rustup", "$env:LOCALAPPDATA\Docker", "C:\ProgramData\DockerDesktop", "C:\Program Files\PostgreSQL", "C:\PostgreSQL", "C:\Program Files\MongoDB", "C:\Program Files\MySQL" -Recurse -Force -ErrorAction SilentlyContinue
+          Remove-Item "C:\ghcup", "C:\cabal", "C:\Program Files\LLVM", "C:\vcpkg", "C:\tools\kotlinc", "C:\tools\php", "C:\tools\Apache24", "C:\tools\nginx-*", "C:\selenium", "C:\SeleniumWebDrivers", "C:\Program Files\R", "C:\Program Files (x86)\R", "C:\rtools*", "C:\Program Files\Google\Chrome*", "C:\Program Files (x86)\Google\Chrome*", "C:\Program Files\Mozilla Firefox*", "C:\ProgramData\Package Cache" -Recurse -Force -ErrorAction SilentlyContinue
+          Get-ChildItem "C:\ProgramData\Microsoft\VisualStudio\Packages" -Exclude _Instances -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+          Remove-Item C:\hostedtoolcache\windows\Go*, C:\hostedtoolcache\windows\Ruby*, C:\hostedtoolcache\windows\PyPy*, C:\hostedtoolcache\windows\Java_*, C:\hostedtoolcache\windows\NuGet* -Recurse -Force -ErrorAction SilentlyContinue
+          Write-Host ('{0:N1} GB -> {1:N1} GB free' -f $before, ((Get-PSDrive C).Free / 1GB))
+          exit 0
+
+      - name: Prepare directories
+        run: |
+          mkdir %userprofile%\TBuild\Libraries
+          mklink /d %GITHUB_WORKSPACE%\TBuild %userprofile%\TBuild
+          echo TBUILD=%GITHUB_WORKSPACE%\TBuild>>%GITHUB_ENV%
+          echo LibrariesPath=%GITHUB_WORKSPACE%\TBuild\Libraries\win64>>%GITHUB_ENV%
+
+      - name: Get repository name
+        shell: bash
+        run: echo "REPO_NAME=${GITHUB_REPOSITORY##*/}" >> "$GITHUB_ENV"
+
+      - name: Clone repository with submodules
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+          path: ${{ env.TBUILD }}\${{ env.REPO_NAME }}
+
+      - name: First set up
+        shell: bash
+        run: |
+          DOCPATH="$TBUILD/$REPO_NAME/docs/building-win.md"
+          SDK="$(grep "SDK version" "$DOCPATH" | sed -r 's/.*\*\*(.*)\*\* SDK version.*/\1/')"
+          echo "SDK=$SDK" >> "$GITHUB_ENV"
+
+          sed -i '/CMAKE_${lang}_FLAGS_DEBUG_INIT/s/${_Zi}//' "$PROGRAMFILES"/CMake/share/cmake*/Modules/Platform/Windows-MSVC.cmake
+
+          echo "$(sha256sum "$TBUILD/$REPO_NAME/$PREPARE_PATH" | awk '{ print $1 }')" > CACHE_KEY.txt
+          echo "$SDK" >> CACHE_KEY.txt
+          echo "CACHE_KEY=$(sha256sum CACHE_KEY.txt | awk '{ print $1 }')" >> "$GITHUB_ENV"
+
+          API_ID="${{ inputs.api_id }}"
+          API_HASH="${{ inputs.api_hash }}"
+          BUILD_CONFIG="${{ inputs.build_config }}"
+          [ -z "$API_ID" ] && API_ID="611335"
+          [ -z "$API_HASH" ] && API_HASH="d524b414d21f4d37f08684c1df41ac9c"
+          [ -z "$BUILD_CONFIG" ] && BUILD_CONFIG="Release"
+          echo "API_ID=$API_ID" >> "$GITHUB_ENV"
+          echo "API_HASH=$API_HASH" >> "$GITHUB_ENV"
+          echo "BUILD_CONFIG=$BUILD_CONFIG" >> "$GITHUB_ENV"
+
+          git config --global user.email "builder@example.com"
+          git config --global user.name "Builder"
+
+      - name: Native Tools Command Prompt
+        uses: Eden-CI/msvc-dev-cmd@master
+        with:
+          arch: x64
+          sdk: ${{ env.SDK }}
+          toolset: '14.44'
+
+      - name: NuGet sources
+        run: |
+          nuget sources Disable -Name "Microsoft Visual Studio Offline Packages"
+          nuget sources Add -Source https://api.nuget.org/v3/index.json & exit 0
+
+      - name: Restore ThirdParty cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.TBUILD }}\ThirdParty
+          key: custom-win64-third-party-${{ env.CACHE_KEY }}
+
+      - name: Restore Libraries cache
+        id: restore-libs
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.LibrariesPath }}
+          key: custom-win64-libs-p3-${{ env.CACHE_KEY }}
+          restore-keys: |
+            custom-win64-libs-p2-${{ env.CACHE_KEY }}
+            custom-win64-libs-p1-${{ env.CACHE_KEY }}
+
+      - name: Build remaining dependencies
+        env:
+          CARGO_INCREMENTAL: '0'
+        run: |
+          %TBUILD%\%REPO_NAME%\Telegram\build\prepare\win.bat silent
+
+      - name: Prune libraries before Telegram build
+        shell: bash
+        run: |
+          if [ -d "$LibrariesPath/qt_6.12.1" ]; then
+            rm -rf "$LibrariesPath/qt_6.12.1"
+            mkdir -p "$LibrariesPath/qt_6.12.1"
+            touch "$LibrariesPath/qt_6.12.1/.cached"
+          fi
+          bash "$TBUILD/$REPO_NAME/Telegram/build/prune_libraries.sh" "$LibrariesPath" tdesktop_rust/out -name '*.lib' -o -name '*.a' -o -name '*.exe' -o -name '*.h' -o -name '*.hpp' -o -name '*.inc' -o -name '*.cmake' -o -name '*.pc' -o -path '*/include/*' -o -path '*/objects-*' -o -path '*/cache_keys/*' -o -path '*/patches/*' -o -path '*/qt6_windows7/*' -o -path '*/Qt-6.12.1/*' -o -path '*/nv-codec-headers/*' -o -path '*/src/wallet_engine/*'
+          for key in "$LibrariesPath/cache_keys/"*; do
+            [ -f "$key" ] || continue
+            stage="$(basename "$key")"
+            if [ ! -e "$LibrariesPath/$stage" ]; then
+              mkdir -p "$LibrariesPath/$stage"
+              touch "$LibrariesPath/$stage/.cached"
+            fi
+          done
+
+      - name: Save final Libraries cache
+        if: steps.restore-libs.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ env.LibrariesPath }}
+          key: custom-win64-libs-p3-${{ env.CACHE_KEY }}
+
+      - name: Configure and build Telegram Desktop
+        run: |
+          cd %TBUILD%\%REPO_NAME%\Telegram
+
+          call configure.bat ^
+            -G "Ninja Multi-Config" ^
+            -D TDESKTOP_API_ID=%API_ID% ^
+            -D TDESKTOP_API_HASH=%API_HASH% ^
+            -D CMAKE_CONFIGURATION_TYPES=%BUILD_CONFIG% ^
+            -D CMAKE_COMPILE_WARNING_AS_ERROR=OFF ^
+            -D CMAKE_MSVC_DEBUG_INFORMATION_FORMAT= ^
+            -D DESKTOP_APP_ENABLE_LTO=OFF ^
+            -D DESKTOP_APP_DISABLE_AUTOUPDATE=ON ^
+            -D DESKTOP_APP_DISABLE_CRASH_REPORTS=ON
+
+          cmake --build ..\out --config %BUILD_CONFIG% --parallel
+
+      - name: Package artifact
+        run: |
+          set OUT=%TBUILD%\%REPO_NAME%\out\%BUILD_CONFIG%
+          mkdir artifact
+          copy /Y "%OUT%\Telegram.exe" artifact\
+          if exist "%OUT%\modules" xcopy /E /I /Y /Q "%OUT%\modules" artifact\modules
+
+      - name: Upload Telegram Desktop artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: Telegram-7.5.2-win64-${{ env.BUILD_CONFIG }}
+          path: artifact\
+          retention-days: 30

@@ -23,6 +23,9 @@ public:
 		60,
 	};
 	static constexpr auto kDefaultProxyRotationTimeout = 10;
+	static constexpr auto kDefaultCustomServerLan = false;
+	static constexpr auto kDefaultCustomServerLanOctet = 2;
+	static constexpr auto kDefaultCustomServerPort = 2398;
 
 	SettingsProxy();
 
@@ -55,6 +58,18 @@ public:
 	[[nodiscard]] bool checkIpWarningShown() const;
 	void setCheckIpWarningShown(bool value);
 
+	[[nodiscard]] bool customServerLan() const;
+	void setCustomServerLan(bool value);
+
+	[[nodiscard]] int customServerLanOctet() const;
+	void setCustomServerLanOctet(int value);
+
+	[[nodiscard]] int customServerPort() const;
+	void setCustomServerPort(int value);
+
+	[[nodiscard]] QString customServerHost() const;
+	[[nodiscard]] QString customServerAddress() const;
+
 	[[nodiscard]] const std::vector<int> &proxyRotationPreferredIndices() const;
 	void setProxyRotationPreferredIndices(std::vector<int> value);
 	[[nodiscard]] bool promoteProxyRotationPreferredIndex(int index);
@@ -78,6 +93,9 @@ private:
 	bool _useProxyForCalls = false;
 	bool _proxyRotationEnabled = false;
 	bool _checkIpWarningShown = false;
+	bool _customServerLan = kDefaultCustomServerLan;
+	int _customServerLanOctet = kDefaultCustomServerLanOctet;
+	int _customServerPort = kDefaultCustomServerPort;
 	int _proxyRotationTimeout = kDefaultProxyRotationTimeout;
 	MTP::ProxyData::Settings _settings = MTP::ProxyData::Settings::System;
 	MTP::ProxyData _selected;

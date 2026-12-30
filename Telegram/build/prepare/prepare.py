@@ -464,9 +464,13 @@ def runStages():
         print(prefix + ': ', end = '', flush=True)
         stage['key'] = computeCacheKey(stage)
         commands = removeDir(stage['name']) + '\n' + stage['commands']
+        stopAfter = os.environ.get('TDESKTOP_PREPARE_STOP_AFTER', '')
         checkResult = 'Forced' if len(onlyStages) > 0 else checkCacheKey(stage)
         if checkResult == 'Good':
             print('SKIPPING')
+            if stopAfter and stage['name'] == stopAfter:
+                print('STOPPING AFTER ' + stopAfter)
+                break
             continue
         elif checkResult == 'NotFound':
             print('NOT FOUND, ', end='')
@@ -507,6 +511,9 @@ def runStages():
             print(prefix + ': FAILED')
             finish(1)
         writeCacheKey(stage)
+        if stopAfter and stage['name'] == stopAfter:
+            print('STOPPING AFTER ' + stopAfter)
+            break
 
 if customRunCommand:
     os.chdir(executePath)

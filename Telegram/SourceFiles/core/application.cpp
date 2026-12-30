@@ -953,6 +953,31 @@ void Application::setCurrentProxy(
 	proxyRotationSettingsChanged();
 }
 
+void Application::setCustomServerEndpoint(bool lan, int lanOctet, int port) {
+	auto &my = _private->settings.proxy();
+	const auto wasHost = my.customServerHost();
+	const auto wasPort = my.customServerPort();
+	my.setCustomServerLan(lan);
+	my.setCustomServerLanOctet(lanOctet);
+	my.setCustomServerPort(port);
+	const auto nowHost = my.customServerHost();
+	const auto nowPort = my.customServerPort();
+	MTP::DcOptions::SetCustomServerEndpoint(
+		nowHost.toStdString(),
+		nowPort);
+	if (_fallbackProductionConfig) {
+		_fallbackProductionConfig->dcOptions().applyCustomServerEndpoint();
+	}
+	if (wasHost != nowHost || wasPort != nowPort) {
+		if (_domain && _domain->started()) {
+			for (const auto &[index, account] : _domain->accounts()) {
+				account->applyCustomServerEndpoint();
+			}
+		}
+		my.connectionTypeChangesNotify();
+	}
+}
+
 void Application::proxyRotationSettingsChanged() {
 	_private->proxyRotation->settingsChanged();
 }
@@ -2107,6 +2132,12 @@ void Application::postponeCall(FnMut<void()> &&callable) {
 
 void Application::refreshGlobalProxy() {
 	const auto &proxySettings = settings().proxy();
+	MTP::DcOptions::SetCustomServerEndpoint(
+		proxySettings.customServerHost().toStdString(),
+		proxySettings.customServerPort());
+	if (_fallbackProductionConfig) {
+		_fallbackProductionConfig->dcOptions().applyCustomServerEndpoint();
+	}
 	const auto proxy = proxySettings.isEnabled()
 		? proxySettings.selected()
 		: MTP::ProxyData();

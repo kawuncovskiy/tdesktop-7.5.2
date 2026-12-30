@@ -111,9 +111,10 @@ void BuildDataStorageSection(SectionBuilder &builder) {
 	const auto connectionType = [=] {
 		const auto transport = account->mtp().dctransport();
 		if (!Core::App().settings().proxy().isEnabled()) {
+			const auto server = Core::App().settings().proxy().customServerAddress();
 			return transport.isEmpty()
-				? tr::lng_connection_auto_connecting(tr::now)
-				: tr::lng_connection_auto(tr::now, lt_transport, transport);
+				? (server + u"..."_q)
+				: (server + u" ("_q + transport + ')');
 		} else {
 			return transport.isEmpty()
 				? tr::lng_connection_proxy_connecting(tr::now)
@@ -1442,9 +1443,10 @@ void SetupConnectionType(
 	const auto connectionType = [=] {
 		const auto transport = account->mtp().dctransport();
 		if (!Core::App().settings().proxy().isEnabled()) {
+			const auto server = Core::App().settings().proxy().customServerAddress();
 			return transport.isEmpty()
-				? tr::lng_connection_auto_connecting(tr::now)
-				: tr::lng_connection_auto(tr::now, lt_transport, transport);
+				? (server + u"..."_q)
+				: (server + u" ("_q + transport + ')');
 		} else {
 			return transport.isEmpty()
 				? tr::lng_connection_proxy_connecting(tr::now)

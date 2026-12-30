@@ -62,6 +62,14 @@ public:
 	DcOptions(const DcOptions &other);
 	~DcOptions();
 
+	struct CustomServerEndpoint {
+		std::string ip;
+		int port = 2398;
+	};
+	static void SetCustomServerEndpoint(std::string ip, int port);
+	[[nodiscard]] static CustomServerEndpoint GetCustomServerEndpoint();
+	void applyCustomServerEndpoint();
+
 	[[nodiscard]] static bool ValidateSecret(bytes::const_span secret);
 
 	[[nodiscard]] Environment environment() const;
