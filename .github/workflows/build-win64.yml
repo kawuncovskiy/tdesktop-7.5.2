@@ -31,6 +31,7 @@ on:
 
 env:
   PREPARE_PATH: 'Telegram/build/prepare/prepare.py'
+  SKIP_DUMPSYMS: '1'
 
 jobs:
   deps-phase-1:
